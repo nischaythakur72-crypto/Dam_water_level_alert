@@ -1,0 +1,114 @@
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <Servo.h>
+
+// 16x2 I2C LCD at address 0x27
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+Servo damGate;
+
+// Pin definitions matching diagram.json
+const int trigPin = 9;
+const int echoPin = 10;
+const int greenLED = 4;
+const int yellowLED = 5;
+const int redLED = 6;
+const int buzzerPin = 7;
+const int servoPin = 3;
+
+// Dam total height in cm (adjust according to your prototype scale)
+const int damHeightCm = 400;
+
+void setup() {
+  Serial.begin(9600);
+
+  pinMode(trigPin, OUTPUT);
+  pinMode(echoPin, INPUT);
+
+  pinMode(greenLED, OUTPUT);
+  pinMode(yellowLED, OUTPUT);
+  pinMode(redLED, OUTPUT);
+  pinMode(buzzerPin, OUTPUT);
+
+  damGate.attach(servoPin);
+  damGate.write(0); // Start with spillway gate closed
+
+  lcd.init();
+  lcd.backlight();
+  lcd.setCursor(0, 0);
+  lcd.print("Dam Water Alert");
+  lcd.setCursor(0, 1);
+  lcd.print("System Ready");
+  delay(1500);
+  lcd.clear();
+}
+
+long readDistanceCm() {
+  digitalWrite(trigPin, LOW);
+  delayMicroseconds(2);
+  digitalWrite(trigPin, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(trigPin, LOW);
+
+  long duration = pulseIn(echoPin, HIGH, 30000); // 30 ms timeout
+  if (duration == 0) {
+    return damHeightCm; // Fallback if no echo received
+  }
+  return (duration * 0.0343) / 2;
+}
+
+void loop() {
+  long emptyDistanceCm = readDistanceCm();
+  long waterLevelCm = damHeightCm - emptyDistanceCm;
+
+  if (waterLevelCm < 0) {
+    waterLevelCm = 0;
+  }
+  if (waterLevelCm > damHeightCm) {
+    waterLevelCm = damHeightCm;
+  }
+
+  // Print readings to Serial Monitor for debugging
+  Serial.print("Empty Distance: ");
+  Serial.print(emptyDistanceCm);
+  Serial.print(" cm | Water Level: ");
+  Serial.print(waterLevelCm);
+  Serial.println(" cm");
+
+  // Update line 1 of LCD with current water level
+  lcd.setCursor(0, 0);
+  lcd.print("Level: ");
+  lcd.print(waterLevelCm);
+  lcd.print(" cm     ");
+
+  lcd.setCursor(0, 1);
+
+  if (waterLevelCm < 150) {
+    // SAFE ZONE (< 150 cm)
+    digitalWrite(greenLED, HIGH);
+    digitalWrite(yellowLED, LOW);
+    digitalWrite(redLED, LOW);
+    noTone(buzzerPin);
+    damGate.write(0); // Gate closed
+    lcd.print("Status: SAFE    ");
+  } 
+  else if (waterLevelCm >= 150 && waterLevelCm < 300) {
+    // WARNING ZONE (150 cm to 299 cm)
+    digitalWrite(greenLED, LOW);
+    digitalWrite(yellowLED, HIGH);
+    digitalWrite(redLED, LOW);
+    tone(buzzerPin, 600, 150); // Short warning beep
+    damGate.write(45); // Gate half open
+    lcd.print("Status: WARNING ");
+  } 
+  else {
+    // DANGER ZONE (>= 300 cm)
+    digitalWrite(greenLED, LOW);
+    digitalWrite(yellowLED, LOW);
+    digitalWrite(redLED, HIGH);
+    tone(buzzerPin, 1200); // Continuous alarm tone
+    damGate.write(90); // Gate fully open
+    lcd.print("Status: DANGER! ");
+  }
+
+  delay(400);
+}
